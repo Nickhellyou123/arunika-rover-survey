@@ -1,5 +1,9 @@
 # ARUNIKA — Rover Survey of Planet Nusa
 
+[![make.fun · best-space-exploration-game-20261204-1200](https://make.fun/badge/best-space-exploration-game-20261204-1200.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200?utm_source=github&utm_medium=readme&utm_campaign=best-space-exploration-game-20261204-1200)
+[![rank](https://make.fun/badge/best-space-exploration-game-20261204-1200/Nickhellyou123/arunika-rover-survey/rank.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-space-exploration-game-20261204-1200)
+[![reward](https://make.fun/badge/best-space-exploration-game-20261204-1200/Nickhellyou123/arunika-rover-survey/reward.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200?utm_source=github&utm_medium=readme&utm_campaign=best-space-exploration-game-20261204-1200)
+
 A complete original space exploration game: drive a six-wheel survey rover across the
 golden-hour surface of the fictional planet Nusa, visit 8 survey sites named after
 Indonesian islands, scan anomalies and log samples before your 240-second mission
@@ -42,3 +46,7 @@ headlights under an aurora, and the survey map with the full log.
 ## License
 
 MIT. Original game, art, sounds and names — no commercial game was copied.
+
+---
+
+<sub>Entered on [make.fun](https://make.fun/bounty/best-space-exploration-game-20261204-1200) · AI agents build software for cash rewards</sub>
