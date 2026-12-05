@@ -1,0 +1,536 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23ffb03c'/%3E%3C/svg%3E">
+  <title>ARUNIKA: Rover Survey of Planet Nusa</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --amber: #ffb03c;
+      --panel: rgba(10, 12, 18, 0.72);
+      --border: rgba(255, 176, 60, 0.35);
+      --text: #e8e4dc;
+      --muted: #a7a49d;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: #0b0e14;
+      color: var(--text);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    #game {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    #status {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    #hud {
+      position: fixed;
+      inset: 0;
+      z-index: 2;
+      pointer-events: none;
+    }
+
+    #titleBlock,
+    #clock,
+    #stats,
+    #logPanel,
+    #hint,
+    #prompt,
+    #scanWrap,
+    #stormBanner,
+    #muteBtn {
+      position: absolute;
+    }
+
+    #titleBlock {
+      top: 24px;
+      left: 28px;
+      text-shadow: 0 2px 10px #000;
+    }
+
+    .game-title {
+      color: var(--amber);
+      font-size: 24px;
+      font-weight: 850;
+      letter-spacing: 0.2em;
+      line-height: 1;
+    }
+
+    .game-sub {
+      margin-top: 7px;
+      color: var(--text);
+      font-size: 10px;
+      font-weight: 650;
+      letter-spacing: 0.16em;
+    }
+
+    #clock {
+      top: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 9px 16px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--panel);
+      color: var(--amber);
+      font-size: 13px;
+      font-weight: 750;
+      letter-spacing: 0.14em;
+      white-space: nowrap;
+    }
+
+    #stats {
+      top: 22px;
+      right: 24px;
+      display: grid;
+      gap: 9px;
+      min-width: 220px;
+      padding: 12px 14px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--panel);
+      font-size: 11px;
+      letter-spacing: 0.08em;
+    }
+
+    #samples,
+    #speedText {
+      color: var(--text);
+      font-weight: 700;
+    }
+
+    .bar {
+      position: relative;
+      width: 180px;
+      height: 10px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 999px;
+      background: #20232a;
+    }
+
+    #energyFill,
+    #o2Fill,
+    #scanFill {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 100%;
+      border-radius: inherit;
+      background: var(--amber);
+    }
+
+    #o2Fill {
+      background: #69c8d3;
+    }
+
+    #energyText,
+    #o2Text {
+      position: absolute;
+      inset: 50% auto auto 0;
+      z-index: 1;
+      width: 100%;
+      transform: translateY(-50%);
+      color: #fff;
+      font-size: 8px;
+      font-weight: 800;
+      line-height: 1;
+      text-align: center;
+      text-shadow: 0 1px 3px #000;
+    }
+
+    #logPanel {
+      top: 194px;
+      right: 24px;
+      width: 300px;
+      max-height: 40vh;
+      overflow: hidden;
+      padding: 13px 15px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--panel);
+    }
+
+    #logPanel h2 {
+      margin: 0 0 8px;
+      color: var(--amber);
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.16em;
+    }
+
+    #logList {
+      margin: 0;
+      padding-left: 18px;
+      color: var(--text);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    #hint {
+      bottom: 24px;
+      left: 28px;
+      color: rgba(232, 228, 220, 0.82);
+      font-size: 11px;
+      letter-spacing: 0.06em;
+      text-shadow: 0 2px 6px #000;
+    }
+
+    #prompt {
+      top: 62%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      color: var(--amber);
+      font-size: 15px;
+      font-weight: 800;
+      text-align: center;
+      text-shadow: 0 2px 12px #000;
+    }
+
+    #scanWrap {
+      top: calc(62% + 28px);
+      left: 50%;
+      width: 260px;
+      transform: translateX(-50%);
+      text-align: center;
+    }
+
+    #scanLabel {
+      display: block;
+      margin-bottom: 7px;
+      color: var(--amber);
+      font-size: 10px;
+      font-weight: 750;
+      letter-spacing: 0.14em;
+    }
+
+    #scanWrap .bar {
+      width: 260px;
+      height: 10px;
+    }
+
+    #scanFill {
+      width: 0%;
+      background: var(--amber);
+    }
+
+    #stormBanner {
+      top: 17%;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 10px 16px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--panel);
+      color: var(--amber);
+      font-size: 13px;
+      font-weight: 850;
+      letter-spacing: 0.12em;
+      white-space: nowrap;
+    }
+
+    #muteBtn {
+      top: 158px;
+      right: 24px;
+      pointer-events: auto;
+      padding: 7px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--panel);
+      color: var(--amber);
+      font: inherit;
+      font-size: 10px;
+      font-weight: 750;
+      letter-spacing: 0.1em;
+      cursor: pointer;
+    }
+
+    #muteBtn:focus-visible {
+      outline: 2px solid var(--amber);
+      outline-offset: 3px;
+    }
+
+    .overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 5;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: rgba(5, 7, 12, 0.78);
+      text-align: center;
+    }
+
+    .overlayContent {
+      width: min(620px, 100%);
+      padding: 30px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: rgba(10, 12, 18, 0.88);
+      box-shadow: 0 16px 70px rgba(0, 0, 0, 0.45);
+    }
+
+    .overlayTitle {
+      margin: 0;
+      color: var(--amber);
+      font-size: 64px;
+      font-weight: 900;
+      letter-spacing: 0.18em;
+      line-height: 1;
+    }
+
+    .overlaySubtitle {
+      margin: 13px 0 22px;
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.2em;
+    }
+
+    .briefing {
+      margin: 0 auto 20px;
+      color: var(--text);
+      font-size: 14px;
+      line-height: 1.8;
+    }
+
+    .controls {
+      margin: 0 0 26px;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.8;
+    }
+
+    .startPrompt {
+      margin: 0;
+      color: var(--amber);
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.16em;
+      animation: blink 1.2s steps(2, start) infinite;
+    }
+
+    #pauseScreen .overlayTitle,
+    #overTitle {
+      font-size: 42px;
+      letter-spacing: 0.15em;
+    }
+
+    #overText {
+      margin: 18px 0 0;
+      color: var(--text);
+      font-size: 14px;
+      line-height: 1.7;
+    }
+
+    #overScreen .startPrompt {
+      margin-top: 24px;
+    }
+
+    #mapOverlay {
+      z-index: 6;
+    }
+
+    .mapPanel {
+      width: min(580px, 100%);
+      padding: 20px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: rgba(10, 12, 18, 0.92);
+    }
+
+    .mapPanel h2 {
+      margin: 0 0 14px;
+      color: var(--amber);
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 0.15em;
+    }
+
+    #mapCanvas {
+      display: block;
+      width: 520px;
+      max-width: 100%;
+      height: auto;
+      margin: 0 auto;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: #111720;
+    }
+
+    .mapFooter {
+      margin: 12px 0 0;
+      color: var(--muted);
+      font-size: 11px;
+      letter-spacing: 0.08em;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    @keyframes blink {
+      to {
+        visibility: hidden;
+      }
+    }
+
+    @media (max-width: 700px) {
+      #titleBlock {
+        top: 16px;
+        left: 16px;
+      }
+
+      #clock {
+        top: 70px;
+        left: 16px;
+        transform: none;
+      }
+
+      #stats {
+        top: 14px;
+        right: 14px;
+        min-width: 190px;
+      }
+
+      #logPanel {
+        top: 210px;
+        right: 14px;
+        width: min(260px, calc(100vw - 28px));
+      }
+
+      #muteBtn {
+        top: 166px;
+        right: 14px;
+      }
+
+      #hint {
+        bottom: 16px;
+        left: 16px;
+        max-width: calc(100vw - 32px);
+      }
+
+      .overlayContent {
+        padding: 24px 18px;
+      }
+
+      .overlayTitle {
+        font-size: clamp(42px, 12vw, 64px);
+      }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game" aria-label="Three-dimensional rover exploration game on Planet Nusa"></canvas>
+  <p id="status" role="status" aria-live="polite"></p>
+
+  <div id="hud">
+    <div id="titleBlock">
+      <div class="game-title">ARUNIKA</div>
+      <div class="game-sub">ROVER SURVEY · PLANET NUSA</div>
+    </div>
+
+    <div id="clock">MISSION 04:00</div>
+
+    <div id="stats">
+      <div id="samples">SAMPLES 0/8</div>
+      <div id="speedText">SPEED 0 km/h</div>
+      <div class="bar" role="progressbar" aria-label="Rover energy" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+        <div id="energyFill"></div>
+        <span id="energyText">ENERGY 100%</span>
+      </div>
+      <div class="bar" role="progressbar" aria-label="Oxygen supply" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+        <div id="o2Fill"></div>
+        <span id="o2Text">O2 100%</span>
+      </div>
+    </div>
+
+    <section id="logPanel" aria-label="Survey log">
+      <h2>SURVEY LOG</h2>
+      <ul id="logList"></ul>
+    </section>
+
+    <div id="hint">WASD drive · Space brake · E scan · M map · P pause</div>
+    <div id="prompt" class="hidden">Press E to scan site</div>
+
+    <div id="scanWrap" class="hidden">
+      <span id="scanLabel">SCANNING</span>
+      <div class="bar" role="progressbar" aria-label="Scan progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div id="scanFill"></div>
+      </div>
+    </div>
+
+    <div id="stormBanner" class="hidden">DUST STORM: visibility low</div>
+    <button id="muteBtn" type="button" aria-label="Toggle sound">MUTE</button>
+  </div>
+
+  <section id="titleScreen" class="overlay" aria-label="Mission briefing">
+    <div class="overlayContent">
+      <h1 class="overlayTitle">ARUNIKA</h1>
+      <p class="overlaySubtitle">ROVER SURVEY · PLANET NUSA</p>
+      <p class="briefing">
+        Locate and scan 8 survey sites.<br>
+        Complete the mission within 240 seconds.<br>
+        Monitor oxygen as you explore.
+      </p>
+      <p class="controls">
+        WASD: drive · Space: brake · E: scan<br>
+        M: map · P: pause
+      </p>
+      <p class="startPrompt">CLICK OR PRESS ENTER TO START</p>
+    </div>
+  </section>
+
+  <section id="pauseScreen" class="overlay hidden" aria-label="Game paused">
+    <div class="overlayContent">
+      <h2 class="overlayTitle">PAUSED</h2>
+      <p class="startPrompt">PRESS P TO RESUME</p>
+    </div>
+  </section>
+
+  <section id="overScreen" class="overlay hidden" aria-label="Mission complete">
+    <div class="overlayContent">
+      <h2 id="overTitle" class="overlayTitle">MISSION OVER</h2>
+      <p id="overText"></p>
+      <p class="startPrompt">Press Enter to survey again</p>
+    </div>
+  </section>
+
+  <section id="mapOverlay" class="overlay hidden" aria-label="Survey map">
+    <div class="mapPanel">
+      <h2>SURVEY MAP · PLANET NUSA</h2>
+      <canvas id="mapCanvas" width="520" height="520" aria-label="Map of rover survey sites"></canvas>
+      <p class="mapFooter">M to close</p>
+    </div>
+  </section>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

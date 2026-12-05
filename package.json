@@ -1,0 +1,1 @@
+{"description":"ARUNIKA — a rover survey game on the fictional planet Nusa. Entry for the make.fun best-space-exploration-game bounty.","license":"MIT","name":"arunika-rover-survey","private":true,"scripts":{"hand-in":"node main.ts","serve":"node serve.ts"},"type":"module","version":"1.0.0"}
