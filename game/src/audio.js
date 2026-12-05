@@ -1,237 +1,160 @@
-// ===== audio.js =====
+// audio.js — every sound is synthesized with WebAudio: the engine hum
+// follows the rover's speed, the wind rises with the dust storm, and the
+// scan chimes and mission stings are short oscillator phrases. No audio
+// files, no network. The context is created lazily on the first user
+// gesture, so the screenshot driver (no gesture, no sound) never trips
+// over it — every method simply does nothing until the context exists.
 export function createAudio() {
-  let context = null;
-  let failed = false;
-  let initialized = false;
+  let ctx = null;
   let muted = false;
-
-  let masterGain = null;
-  let engineOscillator = null;
+  let engineOscA = null;
+  let engineOscB = null;
   let engineGain = null;
+  let engineFilter = null;
+  let windSource = null;
   let windGain = null;
-  let noiseBuffer = null;
+  let windFilter = null;
 
-  let engineSpeed = 0;
-  let stormLevel = 0;
-
-  function clamp01(value) {
-    const number = Number(value);
-    return Number.isFinite(number) ? Math.max(0, Math.min(1, number)) : 0;
-  }
-
-  function applyEngine() {
-    if (!context || failed || !engineOscillator || !engineGain || !windGain) {
-      return;
+  // Build the context and the two looping layers (engine + wind) once.
+  function ensure() {
+    if (ctx) {
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      return ctx;
     }
-
     try {
-      engineOscillator.frequency.value = 55 + engineSpeed * 45;
+      const AudioContext = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContext) return null;
+      ctx = new AudioContext();
 
-      const gain = muted || (engineSpeed === 0 && stormLevel === 0)
-        ? 0
-        : 0.02 + engineSpeed * 0.05;
-
-      engineGain.gain.value = gain;
-      windGain.gain.value = stormLevel * 0.12;
-    } catch {
-      // Ignore unavailable or invalid audio parameters.
-    }
-  }
-
-  function initialize() {
-    if (failed) return false;
-    if (initialized) return true;
-
-    try {
-      const AudioContextConstructor =
-        globalThis.AudioContext || globalThis.webkitAudioContext;
-
-      if (typeof AudioContextConstructor !== "function") {
-        throw new Error("AudioContext is unavailable");
-      }
-
-      context = new AudioContextConstructor();
-
-      masterGain = context.createGain();
-      masterGain.gain.value = muted ? 0 : 1;
-      masterGain.connect(context.destination);
-
-      engineOscillator = context.createOscillator();
-      const engineFilter = context.createBiquadFilter();
-      engineGain = context.createGain();
-
-      engineOscillator.type = "sawtooth";
-      engineOscillator.frequency.value = 55;
-      engineFilter.type = "lowpass";
-      engineFilter.frequency.value = 600;
+      engineFilter = ctx.createBiquadFilter();
+      engineFilter.type = 'lowpass';
+      engineFilter.frequency.value = 420;
+      engineGain = ctx.createGain();
       engineGain.gain.value = 0;
-
-      engineOscillator.connect(engineFilter);
       engineFilter.connect(engineGain);
-      engineGain.connect(masterGain);
+      engineGain.connect(ctx.destination);
 
-      noiseBuffer = context.createBuffer(
-        1,
-        Math.max(1, Math.floor(context.sampleRate * 2)),
-        context.sampleRate
-      );
+      engineOscA = ctx.createOscillator();
+      engineOscA.type = 'sawtooth';
+      engineOscA.frequency.value = 52;
+      engineOscA.connect(engineFilter);
+      engineOscA.start();
+      engineOscB = ctx.createOscillator();
+      engineOscB.type = 'sawtooth';
+      engineOscB.frequency.value = 78;
+      engineOscB.connect(engineFilter);
+      engineOscB.start();
 
-      const noiseData = noiseBuffer.getChannelData(0);
-      for (let i = 0; i < noiseData.length; i += 1) {
-        noiseData[i] = Math.random() * 2 - 1;
-      }
-
-      const windSource = context.createBufferSource();
-      const windFilter = context.createBiquadFilter();
-      windGain = context.createGain();
-
-      windSource.buffer = noiseBuffer;
+      // A two-second loop of white noise, band-passed, for the wind.
+      const length = ctx.sampleRate * 2;
+      const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < length; i += 1) data[i] = Math.random() * 2 - 1;
+      windSource = ctx.createBufferSource();
+      windSource.buffer = buffer;
       windSource.loop = true;
-      windFilter.type = "bandpass";
-      windFilter.frequency.value = 400;
-      windFilter.Q.value = 0.8;
-      windGain.gain.value = 0;
-
+      windFilter = ctx.createBiquadFilter();
+      windFilter.type = 'bandpass';
+      windFilter.frequency.value = 480;
+      windFilter.Q.value = 0.6;
+      windGain = ctx.createGain();
+      windGain.gain.value = 0.015;
       windSource.connect(windFilter);
       windFilter.connect(windGain);
-      windGain.connect(masterGain);
-
-      applyEngine();
-      engineOscillator.start();
+      windGain.connect(ctx.destination);
       windSource.start();
-
-      initialized = true;
-      return true;
     } catch {
-      failed = true;
-      context = null;
-      masterGain = null;
-      engineOscillator = null;
-      engineGain = null;
-      windGain = null;
-      noiseBuffer = null;
-      return false;
+      ctx = null;
     }
+    return ctx;
   }
 
-  function playTone(frequency, startTime, duration, peakGain) {
-    if (!initialized || failed || !context || !masterGain) {
-      return;
-    }
-
+  // One short note: an oscillator that swells in and fades out.
+  function tone(freq, dur, type = 'sine', level = 0.12, delay = 0) {
+    if (!ctx || muted) return;
     try {
-      const oscillator = context.createOscillator();
-      const gainNode = context.createGain();
-      const gain = gainNode.gain;
-
-      oscillator.type = "sine";
-      oscillator.frequency.value = frequency;
-
-      gain.setValueAtTime(0, startTime);
-      gain.linearRampToValueAtTime(peakGain, startTime + 0.008);
-      gain.linearRampToValueAtTime(0, startTime + duration);
-
-      oscillator.connect(gainNode);
-      gainNode.connect(masterGain);
-      oscillator.start(startTime);
-      oscillator.stop(startTime + duration + 0.01);
+      const start = ctx.currentTime + delay;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(level, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + dur + 0.05);
     } catch {
-      // Ignore audio scheduling failures.
+      // A stray audio error must never break the game loop.
     }
   }
 
   return {
+    // Call from a user gesture (Enter, a click) to unlock sound.
     resume() {
-      if (!initialize() || failed || !context) {
-        return;
-      }
-
-      try {
-        if (context.state === "suspended") {
-          const result = context.resume();
-          if (result && typeof result.catch === "function") {
-            return result.catch(() => {});
-          }
-          return result;
-        }
-      } catch {
-        // Resume can fail when audio is unavailable or blocked.
-      }
+      ensure();
     },
 
     setMuted(value) {
-      if (failed) return;
-
       muted = Boolean(value);
-
-      if (masterGain && context) {
-        try {
-          masterGain.gain.value = muted ? 0 : 1;
-        } catch {
-          // Ignore unavailable or invalid audio parameters.
-        }
+      if (engineGain && ctx) {
+        engineGain.gain.value = muted ? 0 : engineGain.gain.value;
       }
-
-      applyEngine();
-    },
-
-    engine(speed01, storm01) {
-      if (failed) return;
-
-      engineSpeed = clamp01(speed01);
-      stormLevel = clamp01(storm01);
-      applyEngine();
-    },
-
-    beep() {
-      if (!initialized || failed || !context) return;
-
-      const now = context.currentTime;
-      playTone(880, now, 0.07, 0.08);
-      playTone(1320, now + 0.08, 0.07, 0.08);
-    },
-
-    chime() {
-      if (!initialized || failed || !context) return;
-
-      const now = context.currentTime;
-      playTone(523, now, 0.12, 0.1);
-      playTone(659, now + 0.09, 0.12, 0.1);
-      playTone(784, now + 0.18, 0.12, 0.1);
-    },
-
-    stormStart() {
-      if (!initialized || failed || !context || !noiseBuffer || !masterGain) {
-        return;
+      if (windGain && ctx) {
+        windGain.gain.value = muted ? 0 : windGain.gain.value;
       }
+    },
 
-      try {
-        const source = context.createBufferSource();
-        const filter = context.createBiquadFilter();
-        const gainNode = context.createGain();
-        const now = context.currentTime;
-
-        source.buffer = noiseBuffer;
-        filter.type = "lowpass";
-        filter.frequency.value = 350;
-        gainNode.gain.setValueAtTime(0, now);
-        gainNode.gain.linearRampToValueAtTime(0.15, now + 0.6);
-        gainNode.gain.linearRampToValueAtTime(0, now + 1.2);
-
-        source.connect(filter);
-        filter.connect(gainNode);
-        gainNode.connect(masterGain);
-        source.start(now);
-        source.stop(now + 1.2);
-      } catch {
-        // Ignore audio scheduling failures.
+    // Per frame: engine pitch and loudness track speed, wind tracks the
+    // storm. Silent while muted or before the first gesture.
+    update(speed, scanning, stormStrength) {
+      if (!ctx || muted) return;
+      const road = Math.abs(Number(speed) || 0);
+      if (engineOscA && engineOscB && engineGain) {
+        const hum = 46 + road * 7;
+        engineOscA.frequency.value = hum;
+        engineOscB.frequency.value = hum * 1.5;
+        const loud = scanning ? 0.055 : 0.02 + Math.min(0.05, road * 0.006);
+        engineGain.gain.setTargetAtTime(loud, ctx.currentTime, 0.1);
+      }
+      if (windGain && windFilter) {
+        const gust = 0.015 + (Number(stormStrength) || 0) * 0.14;
+        windGain.gain.setTargetAtTime(gust, ctx.currentTime, 0.3);
+        windFilter.frequency.value = 380 + (Number(stormStrength) || 0) * 500;
       }
     },
 
     click() {
-      if (!initialized || failed || !context) return;
+      tone(660, 0.08, 'square', 0.05);
+    },
 
-      playTone(1200, context.currentTime, 0.04, 0.07);
-    }
+    scanStart() {
+      tone(880, 0.12, 'sine', 0.1);
+      tone(1174, 0.14, 'sine', 0.08, 0.09);
+    },
+
+    scanDone() {
+      tone(523, 0.14, 'sine', 0.12);
+      tone(659, 0.14, 'sine', 0.12, 0.1);
+      tone(784, 0.22, 'sine', 0.12, 0.2);
+    },
+
+    stormStart() {
+      tone(110, 0.5, 'sawtooth', 0.06);
+      tone(165, 0.5, 'sawtooth', 0.05, 0.15);
+    },
+
+    complete() {
+      tone(523, 0.18, 'triangle', 0.12);
+      tone(659, 0.18, 'triangle', 0.12, 0.14);
+      tone(784, 0.18, 'triangle', 0.12, 0.28);
+      tone(1046, 0.4, 'triangle', 0.12, 0.42);
+    },
+
+    over() {
+      tone(392, 0.3, 'triangle', 0.1);
+      tone(311, 0.45, 'triangle', 0.1, 0.25);
+    },
   };
 }

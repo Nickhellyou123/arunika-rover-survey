@@ -1,156 +1,168 @@
+// props.js — the dressing of the planet: scattered rocks, crystal spikes
+// at each survey site, a beacon pole per site, the base pad, and the scan
+// ring that blooms while a sample is being taken. Built once from the
+// terrain data; update() only animates what changes (beacon pulse, scanned
+// colours, the scan ring).
 import * as THREE from '../vendor/three.module.min.js';
-import { SITE_RADIUS } from './terrain.js';
+
+const AMBER = 0xffb03c;
+const GREEN = 0x39d98a;
+const CRYSTAL = 0x7fd8e8;
+const CRYSTAL_GLOW = 0x2a8aa8;
+
+function standard(color, rough, glow = null, power = 1) {
+  const opts = { color, roughness: rough, flatShading: true };
+  if (glow !== null) {
+    opts.emissive = glow;
+    opts.emissiveIntensity = power;
+  }
+  return new THREE.MeshStandardMaterial(opts);
+}
 
 export function buildProps(scene, terrain) {
-  const rockGeometry = new THREE.DodecahedronGeometry(1, 0);
-  const rockMaterial = new THREE.MeshStandardMaterial({
-    color: 0x6b4a3a,
-    flatShading: true,
-    roughness: 1
+  // Rocks: one shared dark shape, drawn as a single instanced mesh so the
+  // 130 stones cost one draw call instead of 130 (SwiftShader is slow
+  // enough already). Each instance keeps its own squash and tilt.
+  const rockShape = new THREE.IcosahedronGeometry(1, 0);
+  const rockSkin = standard(0x4a3428, 1);
+  const rockMesh = new THREE.InstancedMesh(rockShape, rockSkin, terrain.rocks.length);
+  const dummy = new THREE.Object3D();
+  terrain.rocks.forEach((rock, i) => {
+    dummy.position.set(rock.x, rock.y + rock.r * rock.sy * 0.25, rock.z);
+    dummy.rotation.set(0, rock.rot, 0);
+    dummy.scale.set(rock.r * rock.sx, rock.r * rock.sy, rock.r * rock.sz);
+    dummy.updateMatrix();
+    rockMesh.setMatrixAt(i, dummy.matrix);
   });
+  rockMesh.instanceMatrix.needsUpdate = true;
+  scene.add(rockMesh);
 
-  for (const rock of terrain.rocks) {
-    const mesh = new THREE.Mesh(rockGeometry, rockMaterial);
-    mesh.position.set(rock.x, rock.y + rock.r * 0.25, rock.z);
-    mesh.scale.set(rock.r * rock.sx, rock.r * rock.sy, rock.r * rock.sz);
-    mesh.rotation.y = rock.rot;
-    mesh.castShadow = true;
-    scene.add(mesh);
-  }
-
-  const crystalGeometry = new THREE.OctahedronGeometry(1, 0);
-  const crystalMaterial = new THREE.MeshStandardMaterial({
-    color: 0x7fe3ff,
-    emissive: 0x2aa8cc,
-    emissiveIntensity: 0.9,
-    roughness: 0.15,
-    metalness: 0.1,
-    flatShading: true,
+  // Crystals: pale blue spikes leaning out of the ground near each site,
+  // also one instanced mesh.
+  const spikeShape = new THREE.ConeGeometry(1, 1, 6);
+  const spikeSkin = new THREE.MeshStandardMaterial({
+    color: CRYSTAL,
+    emissive: CRYSTAL_GLOW,
+    emissiveIntensity: 0.55,
+    roughness: 0.25,
     transparent: true,
-    opacity: 0.92
+    opacity: 0.92,
+    flatShading: true,
   });
-  const crystalMeshes = [];
+  const spikeMesh = new THREE.InstancedMesh(spikeShape, spikeSkin, terrain.crystals.length);
+  terrain.crystals.forEach((crystal, i) => {
+    dummy.position.set(crystal.x, crystal.y + crystal.h / 2 - 0.1, crystal.z);
+    dummy.rotation.set(0, crystal.rot, crystal.tilt);
+    dummy.scale.set(crystal.r, crystal.h, crystal.r);
+    dummy.updateMatrix();
+    spikeMesh.setMatrixAt(i, dummy.matrix);
+  });
+  spikeMesh.instanceMatrix.needsUpdate = true;
+  scene.add(spikeMesh);
 
-  for (const crystal of terrain.crystals) {
-    const mesh = new THREE.Mesh(crystalGeometry, crystalMaterial);
-    mesh.position.set(crystal.x, crystal.y + crystal.h * 0.45, crystal.z);
-    mesh.scale.set(crystal.r, crystal.h, crystal.r);
-    mesh.rotation.set(crystal.tilt, crystal.rot, 0);
-    scene.add(mesh);
-    crystalMeshes.push(mesh);
-  }
-
-  const beaconGeometry = new THREE.CylinderGeometry(0.12, 0.16, 4.2);
-  const poleMaterial = new THREE.MeshStandardMaterial({ color: 0xd8d8d8 });
-  const tipGeometry = new THREE.SphereGeometry(0.35, 16, 12);
-  const ringGeometry = new THREE.TorusGeometry(1.1, 0.06, 8, 32);
-  const beaconMaterials = [];
-
+  // One beacon per site: a dark pole, a glowing orb on top, and a ring
+  // painted on the ground around its foot. Amber while the site still
+  // needs a scan, green once its sample is logged.
+  const poleShape = new THREE.CylinderGeometry(0.09, 0.12, 4.2, 8);
+  const poleSkin = standard(0x3a3f4a, 0.6);
+  const orbShape = new THREE.SphereGeometry(0.55, 16, 12);
+  const ringShape = new THREE.RingGeometry(1.2, 1.6, 32);
+  const beacons = [];
   for (const site of terrain.sites) {
-    const group = new THREE.Group();
-    group.position.set(site.x, site.y, site.z);
+    const post = new THREE.Group();
+    post.position.set(site.x, site.y, site.z);
 
-    const pole = new THREE.Mesh(beaconGeometry, poleMaterial);
+    const pole = new THREE.Mesh(poleShape, poleSkin);
     pole.position.y = 2.1;
-    group.add(pole);
+    post.add(pole);
 
-    const tipMat = new THREE.MeshStandardMaterial({
-      color: 0xffb03c,
-      emissive: 0xffb03c,
-      emissiveIntensity: 2.2
+    const orbSkin = new THREE.MeshStandardMaterial({
+      color: AMBER,
+      emissive: AMBER,
+      emissiveIntensity: 1.4,
+      roughness: 0.3,
     });
-    const tip = new THREE.Mesh(tipGeometry, tipMat);
-    tip.position.y = 4.4;
-    group.add(tip);
+    const orb = new THREE.Mesh(orbShape, orbSkin);
+    orb.position.y = 4.4;
+    post.add(orb);
 
-    const ringMat = new THREE.MeshBasicMaterial({ color: 0xffb03c });
-    const groundRing = new THREE.Mesh(ringGeometry, ringMat);
-    groundRing.rotation.x = -Math.PI / 2;
-    groundRing.position.y = 0.15;
-    group.add(groundRing);
-
-    scene.add(group);
-    beaconMaterials.push({ tipMat, ringMat });
-  }
-
-  const basePad = new THREE.Mesh(
-    new THREE.CylinderGeometry(6, 6, 0.3, 32),
-    new THREE.MeshStandardMaterial({ color: 0x2e2a28 })
-  );
-  basePad.position.set(terrain.base.x, terrain.base.y + 0.15, terrain.base.z);
-  basePad.receiveShadow = true;
-  scene.add(basePad);
-
-  const markerGeometry = new THREE.BoxGeometry(0.3, 0.15, 0.3);
-  const markerMaterial = new THREE.MeshStandardMaterial({
-    color: 0xffb03c,
-    emissive: 0xffb03c,
-    emissiveIntensity: 1.5
-  });
-  const markerPositions = [
-    [0, 5.4],
-    [5.4, 0],
-    [0, -5.4],
-    [-5.4, 0]
-  ];
-
-  for (const [x, z] of markerPositions) {
-    const marker = new THREE.Mesh(markerGeometry, markerMaterial);
-    marker.position.set(
-      terrain.base.x + x,
-      terrain.base.y + 0.375,
-      terrain.base.z + z
-    );
-    scene.add(marker);
-  }
-
-  const scanRing = new THREE.Mesh(
-    new THREE.RingGeometry(1, 1.15, 48),
-    new THREE.MeshBasicMaterial({
-      color: 0x66e0ff,
+    const ringSkin = new THREE.MeshBasicMaterial({
+      color: AMBER,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.75,
       side: THREE.DoubleSide,
-      depthWrite: false
-    })
+    });
+    const ring = new THREE.Mesh(ringShape, ringSkin);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.15;
+    post.add(ring);
+
+    scene.add(post);
+    beacons.push({ siteId: site.id, orbSkin, ringSkin });
+  }
+
+  // The base pad: a low disc where the rover starts, with an orange rim.
+  const pad = new THREE.Mesh(
+    new THREE.CylinderGeometry(4, 4.4, 0.3, 24),
+    standard(0x2e2a28, 0.9),
   );
+  pad.position.set(terrain.base.x, terrain.base.y + 0.1, terrain.base.z);
+  scene.add(pad);
+  const rim = new THREE.Mesh(
+    new THREE.RingGeometry(4.1, 4.5, 48),
+    new THREE.MeshBasicMaterial({
+      color: 0xff7a24,
+      transparent: true,
+      opacity: 0.8,
+      side: THREE.DoubleSide,
+    }),
+  );
+  rim.rotation.x = -Math.PI / 2;
+  rim.position.set(terrain.base.x, terrain.base.y + 0.28, terrain.base.z);
+  scene.add(rim);
+
+  // The scan ring: a single ring that blooms outward from the site being
+  // scanned and fades as the scan completes.
+  const scanSkin = new THREE.MeshBasicMaterial({
+    color: 0x9fe8d8,
+    transparent: true,
+    opacity: 0,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const scanRing = new THREE.Mesh(new THREE.RingGeometry(1, 1.15, 48), scanSkin);
   scanRing.rotation.x = -Math.PI / 2;
   scanRing.visible = false;
   scene.add(scanRing);
 
-  return {
-    update(state, elapsed) {
-      crystalMaterial.emissiveIntensity = 0.7 + Math.sin(elapsed * 1.8) * 0.35;
+  // Per frame: pulse the beacons, flip their colours when a site is
+  // surveyed, and grow the scan ring over the active scan.
+  function update(state, elapsed) {
+    for (const beacon of beacons) {
+      const surveyed = state.scanned?.[beacon.siteId - 1] === true;
+      const tint = surveyed ? GREEN : AMBER;
+      beacon.orbSkin.color.setHex(tint);
+      beacon.orbSkin.emissive.setHex(tint);
+      beacon.orbSkin.emissiveIntensity = 1.2 + Math.sin(elapsed * 2 + beacon.siteId) * 0.5;
+      beacon.ringSkin.color.setHex(tint);
+      beacon.ringSkin.opacity = surveyed ? 0.45 : 0.75;
+    }
 
-      for (let i = 0; i < terrain.sites.length; i += 1) {
-        const site = terrain.sites[i];
-        const { tipMat, ringMat } = beaconMaterials[i];
-        const color = state.scanned?.[site.id - 1] ? 0x39d98a : 0xffb03c;
-
-        tipMat.color.setHex(color);
-        tipMat.emissive.setHex(color);
-        tipMat.emissiveIntensity =
-          1.6 + Math.sin(elapsed * 2.4 + site.id) * 0.6;
-        ringMat.color.setHex(color);
-      }
-
-      const scan = state.scan;
-      if (scan && scan.active !== false) {
-        const siteId = scan.siteId ?? scan.id;
-        const site = terrain.sites.find((candidate) => candidate.id === siteId);
-
-        if (site) {
-          scanRing.visible = true;
-          scanRing.position.set(site.x, site.y + 0.25, site.z);
-          const radius = 2 + scan.progress * (SITE_RADIUS - 2);
-          scanRing.scale.set(radius, radius, 1);
-          scanRing.material.opacity = 0.55 + 0.35 * Math.sin(elapsed * 6);
-        } else {
-          scanRing.visible = false;
-        }
-      } else {
-        scanRing.visible = false;
+    const scan = state.scan;
+    if (scan) {
+      const site = state.terrain?.sites?.find((place) => place.id === scan.siteId);
+      if (site) {
+        const progress = Math.max(0, Math.min(1, Number(scan.progress) || 0));
+        scanRing.visible = true;
+        scanRing.position.set(site.x, (site.y ?? 0) + 0.2, site.z);
+        const size = 2 + progress * 12;
+        scanRing.scale.set(size, size, 1);
+        scanSkin.opacity = (1 - progress) * 0.9;
+        return;
       }
     }
-  };
+    scanRing.visible = false;
+  }
+
+  return { update };
 }

@@ -1,554 +1,192 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta content="width=device-width, initial-scale=1" name="viewport">
-  <link
-    rel="icon"
-    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23ffb03c'/%3E%3C/svg%3E"
-  >
-  <title>ARUNIKA: Rover Survey of Planet Nusa</title>
-  <style>
-    /* Palette and panel tokens for the whole HUD. Honey is the accent
-       amber; glass is the dark translucent panel fill. */
-    :root {
-      color-scheme: dark;
-      --honey: #ffb03c;
-      --glass: rgba(10, 12, 18, 0.72);
-      --rim: rgba(255, 176, 60, 0.35);
-      --ink: #e8e4dc;
-      --dim: #a7a49d;
-    }
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ARUNIKA — Rover Survey of Planet Nusa</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --amber: #ffb03c;
+    --green: #39d98a;
+    --sky: #7fc8ff;
+    --ink: #f5efe6;
+    --panel: rgba(18, 13, 11, 0.74);
+    --line: rgba(255, 176, 60, 0.38);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; overflow: hidden;
+    background: #171009; color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  .hidden { display: none !important; }
+  #hud { position: fixed; inset: 0; pointer-events: none; }
 
-    * { box-sizing: border-box; }
+  .brand { position: absolute; top: 18px; left: 22px; }
+  .brand-name {
+    font-size: 30px; font-weight: 800; letter-spacing: 5px;
+    color: var(--amber); line-height: 1; text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+  }
+  .brand-sub { margin-top: 5px; font-size: 11px; letter-spacing: 2.5px; opacity: 0.9; }
 
-    html,
-    body {
-      margin: 0;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      background: #0b0e14;
-      color: var(--ink);
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    }
+  .clock {
+    position: absolute; top: 18px; left: 50%; transform: translateX(-50%);
+    padding: 8px 16px; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 8px; font-size: 15px; font-weight: 700; letter-spacing: 1px;
+    color: var(--amber);
+  }
 
-    /* Anything with this class is gone, however it is toggled. The HUD code
-       flips the class itself because an inline style cannot beat it. */
-    .hidden { display: none !important; }
+  .resources {
+    position: absolute; top: 18px; right: 22px; width: 232px;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 12px 14px;
+  }
+  #samples { font-size: 14px; font-weight: 700; letter-spacing: 1px; }
+  #speedText { margin-top: 3px; font-size: 12px; opacity: 0.85; }
+  .bar {
+    height: 10px; margin-top: 8px; background: rgba(255, 255, 255, 0.14);
+    border-radius: 5px; overflow: hidden;
+  }
+  .bar > div { height: 100%; width: 100%; border-radius: 5px; }
+  #energyFill { background: #7fd08a; }
+  #o2Fill { background: var(--sky); }
+  .bar-label { margin-top: 3px; font-size: 10px; letter-spacing: 1px; opacity: 0.9; }
 
-    #game {
-      position: fixed;
-      inset: 0;
-      display: block;
-      width: 100%;
-      height: 100%;
-    }
+  #muteBtn {
+    position: absolute; top: 152px; right: 22px; pointer-events: auto;
+    padding: 7px 12px; background: var(--panel); color: var(--ink);
+    border: 1px solid var(--line); border-radius: 7px; cursor: pointer;
+    font-size: 11px; font-weight: 700; letter-spacing: 1.5px;
+  }
 
-    /* Screen-reader-only status line, kept off the visible page. */
-    #status {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      padding: 0;
-      margin: -1px;
-      overflow: hidden;
-      clip: rect(0, 0, 0, 0);
-      white-space: nowrap;
-      border: 0;
-    }
+  .log {
+    position: absolute; top: 200px; right: 22px; width: 302px;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 12px 14px;
+  }
+  .log-head { font-size: 12px; font-weight: 800; letter-spacing: 2px; color: var(--amber); }
+  #logList { margin: 8px 0 0; padding-left: 16px; font-size: 12.5px; line-height: 1.5; }
+  #logList li { margin-bottom: 4px; }
 
-    #hud {
-      position: fixed;
-      inset: 0;
-      z-index: 2;
-      pointer-events: none;
-    }
+  #stormBanner {
+    position: absolute; top: 66px; left: 50%; transform: translateX(-50%);
+    padding: 8px 14px; background: rgba(120, 40, 10, 0.85);
+    border: 1px solid var(--amber); border-radius: 8px;
+    font-size: 13px; font-weight: 700; letter-spacing: 1px;
+  }
 
-    #titleBlock,
-    #clock,
-    #stats,
-    #logPanel,
-    #hint,
-    #prompt,
-    #scanWrap,
-    #stormBanner,
-    #muteBtn {
-      position: absolute;
-    }
+  #prompt {
+    position: absolute; bottom: 112px; left: 50%; transform: translateX(-50%);
+    font-size: 15px; font-weight: 700; color: var(--amber);
+    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8); white-space: nowrap;
+  }
+  #scanWrap {
+    position: absolute; bottom: 68px; left: 50%; transform: translateX(-50%);
+    width: 320px; text-align: center;
+  }
+  #scanLabel { font-size: 13px; font-weight: 700; color: var(--amber); margin-bottom: 6px; }
+  .scanbar {
+    height: 10px; background: rgba(0, 0, 0, 0.55);
+    border: 1px solid rgba(255, 176, 60, 0.6); border-radius: 5px; overflow: hidden;
+  }
+  #scanFill { height: 100%; width: 0; background: var(--amber); }
 
-    #titleBlock {
-      top: 24px;
-      left: 28px;
-      text-shadow: 0 2px 10px #000;
-    }
+  .hint {
+    position: absolute; bottom: 16px; left: 22px; font-size: 12.5px;
+    opacity: 0.85; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+  }
 
-    .game-title {
-      color: var(--honey);
-      font-size: 24px;
-      font-weight: 850;
-      letter-spacing: 0.2em;
-      line-height: 1;
-    }
-
-    .game-sub {
-      margin-top: 7px;
-      color: var(--ink);
-      font-size: 10px;
-      font-weight: 650;
-      letter-spacing: 0.16em;
-    }
-
-    #clock {
-      top: 24px;
-      left: 50%;
-      transform: translateX(-50%);
-      padding: 9px 16px;
-      border: 1px solid var(--rim);
-      border-radius: 8px;
-      background: var(--glass);
-      color: var(--honey);
-      font-size: 13px;
-      font-weight: 750;
-      letter-spacing: 0.14em;
-      white-space: nowrap;
-    }
-
-    #stats {
-      top: 22px;
-      right: 24px;
-      display: grid;
-      gap: 9px;
-      min-width: 220px;
-      padding: 12px 14px;
-      border: 1px solid var(--rim);
-      border-radius: 8px;
-      background: var(--glass);
-      font-size: 11px;
-      letter-spacing: 0.08em;
-    }
-
-    #samples,
-    #speedText {
-      color: var(--ink);
-      font-weight: 700;
-    }
-
-    .bar {
-      position: relative;
-      width: 180px;
-      height: 10px;
-      overflow: hidden;
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      border-radius: 999px;
-      background: #20232a;
-    }
-
-    #energyFill,
-    #o2Fill,
-    #scanFill {
-      position: absolute;
-      inset: 0 auto 0 0;
-      width: 100%;
-      border-radius: inherit;
-      background: var(--honey);
-    }
-
-    #o2Fill { background: #69c8d3; }
-
-    #energyText,
-    #o2Text {
-      position: absolute;
-      inset: 50% auto auto 0;
-      z-index: 1;
-      width: 100%;
-      transform: translateY(-50%);
-      color: #fff;
-      font-size: 8px;
-      font-weight: 800;
-      line-height: 1;
-      text-align: center;
-      text-shadow: 0 1px 3px #000;
-    }
-
-    #logPanel {
-      top: 194px;
-      right: 24px;
-      width: 300px;
-      max-height: 40vh;
-      overflow: hidden;
-      padding: 13px 15px;
-      border: 1px solid var(--rim);
-      border-radius: 8px;
-      background: var(--glass);
-    }
-
-    #logPanel h2 {
-      margin: 0 0 8px;
-      color: var(--honey);
-      font-size: 11px;
-      font-weight: 800;
-      letter-spacing: 0.16em;
-    }
-
-    #logList {
-      margin: 0;
-      padding-left: 18px;
-      color: var(--ink);
-      font-size: 12px;
-      line-height: 1.5;
-    }
-
-    #hint {
-      bottom: 24px;
-      left: 28px;
-      color: rgba(232, 228, 220, 0.82);
-      font-size: 11px;
-      letter-spacing: 0.06em;
-      text-shadow: 0 2px 6px #000;
-    }
-
-    #prompt {
-      top: 62%;
-      left: 50%;
-      transform: translate(-50%, -50%);
-      color: var(--honey);
-      font-size: 15px;
-      font-weight: 800;
-      text-align: center;
-      text-shadow: 0 2px 12px #000;
-    }
-
-    #scanWrap {
-      top: calc(62% + 28px);
-      left: 50%;
-      width: 260px;
-      transform: translateX(-50%);
-      text-align: center;
-    }
-
-    #scanLabel {
-      display: block;
-      margin-bottom: 7px;
-      color: var(--honey);
-      font-size: 10px;
-      font-weight: 750;
-      letter-spacing: 0.14em;
-    }
-
-    #scanWrap .bar {
-      width: 260px;
-      height: 10px;
-    }
-
-    #scanFill {
-      width: 0%;
-      background: var(--honey);
-    }
-
-    #stormBanner {
-      top: 17%;
-      left: 50%;
-      transform: translateX(-50%);
-      padding: 10px 16px;
-      border: 1px solid var(--rim);
-      border-radius: 8px;
-      background: var(--glass);
-      color: var(--honey);
-      font-size: 13px;
-      font-weight: 850;
-      letter-spacing: 0.12em;
-      white-space: nowrap;
-    }
-
-    #muteBtn {
-      top: 158px;
-      right: 24px;
-      pointer-events: auto;
-      padding: 7px 10px;
-      border: 1px solid var(--rim);
-      border-radius: 6px;
-      background: var(--glass);
-      color: var(--honey);
-      font: inherit;
-      font-size: 10px;
-      font-weight: 750;
-      letter-spacing: 0.1em;
-      cursor: pointer;
-    }
-
-    #muteBtn:focus-visible {
-      outline: 2px solid var(--honey);
-      outline-offset: 3px;
-    }
-
-    /* Full-screen dimmed overlays: title, pause, mission end and map. */
-    .overlay {
-      position: fixed;
-      inset: 0;
-      z-index: 5;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-      background: rgba(5, 7, 12, 0.78);
-      text-align: center;
-    }
-
-    .overlayContent {
-      width: min(620px, 100%);
-      padding: 30px;
-      border: 1px solid var(--rim);
-      border-radius: 8px;
-      background: rgba(10, 12, 18, 0.88);
-      box-shadow: 0 16px 70px rgba(0, 0, 0, 0.45);
-    }
-
-    .overlayTitle {
-      margin: 0;
-      color: var(--honey);
-      font-size: 64px;
-      font-weight: 900;
-      letter-spacing: 0.18em;
-      line-height: 1;
-    }
-
-    .overlaySubtitle {
-      margin: 13px 0 22px;
-      color: var(--ink);
-      font-size: 12px;
-      font-weight: 700;
-      letter-spacing: 0.2em;
-    }
-
-    .briefing {
-      margin: 0 auto 20px;
-      color: var(--ink);
-      font-size: 14px;
-      line-height: 1.8;
-    }
-
-    .controls {
-      margin: 0 0 26px;
-      color: var(--dim);
-      font-size: 12px;
-      line-height: 1.8;
-    }
-
-    .startPrompt {
-      margin: 0;
-      color: var(--honey);
-      font-size: 12px;
-      font-weight: 800;
-      letter-spacing: 0.16em;
-      animation: blink 1.2s steps(2, start) infinite;
-    }
-
-    #pauseScreen .overlayTitle,
-    #overTitle {
-      font-size: 42px;
-      letter-spacing: 0.15em;
-    }
-
-    #overText {
-      margin: 18px 0 0;
-      color: var(--ink);
-      font-size: 14px;
-      line-height: 1.7;
-    }
-
-    #overScreen .startPrompt { margin-top: 24px; }
-
-    #mapOverlay { z-index: 6; }
-
-    .mapPanel {
-      width: min(580px, 100%);
-      padding: 20px;
-      border: 1px solid var(--rim);
-      border-radius: 8px;
-      background: rgba(10, 12, 18, 0.92);
-    }
-
-    .mapPanel h2 {
-      margin: 0 0 14px;
-      color: var(--honey);
-      font-size: 14px;
-      font-weight: 800;
-      letter-spacing: 0.15em;
-    }
-
-    #mapCanvas {
-      display: block;
-      width: 520px;
-      max-width: 100%;
-      height: auto;
-      margin: 0 auto;
-      border: 1px solid var(--rim);
-      border-radius: 4px;
-      background: #111720;
-    }
-
-    .mapFooter {
-      margin: 12px 0 0;
-      color: var(--dim);
-      font-size: 11px;
-      letter-spacing: 0.08em;
-    }
-
-    @keyframes blink {
-      to { visibility: hidden; }
-    }
-
-    /* Narrow screens: pull the corner panels inward and stack the clock
-       under the title so nothing overlaps the rover. */
-    @media (max-width: 700px) {
-      #titleBlock {
-        top: 16px;
-        left: 16px;
-      }
-
-      #clock {
-        top: 70px;
-        left: 16px;
-        transform: none;
-      }
-
-      #stats {
-        top: 14px;
-        right: 14px;
-        min-width: 190px;
-      }
-
-      #logPanel {
-        top: 210px;
-        right: 14px;
-        width: min(260px, calc(100vw - 28px));
-      }
-
-      #muteBtn {
-        top: 166px;
-        right: 14px;
-      }
-
-      #hint {
-        bottom: 16px;
-        left: 16px;
-        max-width: calc(100vw - 32px);
-      }
-
-      .overlayContent { padding: 24px 18px; }
-
-      .overlayTitle { font-size: clamp(42px, 12vw, 64px); }
-    }
-  </style>
+  .overlay {
+    position: absolute; inset: 0; display: flex; align-items: center;
+    justify-content: center; background: rgba(10, 6, 4, 0.55);
+  }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    padding: 28px 36px; max-width: 580px; text-align: center;
+  }
+  .card h1 { margin: 0; font-size: 42px; letter-spacing: 6px; color: var(--amber); }
+  .card h2 { margin: 0 0 10px; font-size: 15px; letter-spacing: 2px; color: var(--amber); }
+  .card p { font-size: 14px; line-height: 1.6; margin: 10px 0; }
+  .card .keys { font-size: 13px; line-height: 1.9; opacity: 0.95; }
+  .card .go { font-weight: 800; color: var(--amber); letter-spacing: 1px; }
+  .map-card { padding: 18px 22px; }
+  .map-card canvas { display: block; border-radius: 8px; }
+  .map-card p { margin: 10px 0 0; font-size: 12px; opacity: 0.85; }
+</style>
 </head>
 <body>
-  <canvas id="game" aria-label="Three-dimensional rover exploration game on Planet Nusa"></canvas>
-  <p id="status" role="status" aria-live="polite"></p>
-
-  <div id="hud">
-    <div id="titleBlock">
-      <div class="game-title">ARUNIKA</div>
-      <div class="game-sub">ROVER SURVEY · PLANET NUSA</div>
-    </div>
-
-    <div id="clock">
-      MISSION 04:00
-    </div>
-
-    <div id="stats">
-      <div id="samples">SAMPLES 0/8</div>
-      <div id="speedText">SPEED 0 km/h</div>
-      <div
-        class="bar"
-        role="progressbar"
-        aria-label="Rover energy"
-        aria-valuemin="0"
-        aria-valuemax="100"
-        aria-valuenow="100"
-      >
-        <div id="energyFill"></div>
-        <span id="energyText">ENERGY 100%</span>
-      </div>
-      <div
-        class="bar"
-        role="progressbar"
-        aria-label="Oxygen supply"
-        aria-valuemin="0"
-        aria-valuemax="100"
-        aria-valuenow="100"
-      >
-        <div id="o2Fill"></div>
-        <span id="o2Text">O2 100%</span>
-      </div>
-    </div>
-
-    <section id="logPanel" aria-label="Survey log">
-      <h2>SURVEY LOG</h2>
-      <ul id="logList"></ul>
-    </section>
-
-    <div id="hint">WASD drive · Space brake · E scan · M map · P pause</div>
-    <div id="prompt" class="hidden">Press E to scan site</div>
-
-    <div id="scanWrap" class="hidden">
-      <span id="scanLabel">SCANNING</span>
-      <div
-        class="bar"
-        role="progressbar"
-        aria-label="Scan progress"
-        aria-valuemin="0"
-        aria-valuemax="100"
-        aria-valuenow="0"
-      >
-        <div id="scanFill"></div>
-      </div>
-    </div>
-
-    <div id="stormBanner" class="hidden">DUST STORM: visibility low</div>
-    <button id="muteBtn" type="button" aria-label="Toggle sound">MUTE</button>
+<canvas id="game"></canvas>
+<div id="hud">
+  <div class="brand">
+    <div class="brand-name">ARUNIKA</div>
+    <div class="brand-sub">ROVER SURVEY — PLANET NUSA</div>
   </div>
 
-  <section id="titleScreen" class="overlay" aria-label="Mission briefing">
-    <div class="overlayContent">
-      <h1 class="overlayTitle">ARUNIKA</h1>
-      <p class="overlaySubtitle">ROVER SURVEY · PLANET NUSA</p>
-      <p class="briefing">
-        Locate and scan 8 survey sites.<br>
-        Complete the mission within 240 seconds.<br>
-        Monitor oxygen as you explore.
-      </p>
-      <p class="controls">
-        WASD: drive · Space: brake · E: scan<br>
-        M: map · P: pause
-      </p>
-      <p class="startPrompt">CLICK OR PRESS ENTER TO START</p>
-    </div>
-  </section>
+  <div id="clock" class="clock">00:00 / 04:00</div>
 
-  <section id="pauseScreen" class="overlay hidden" aria-label="Game paused">
-    <div class="overlayContent">
-      <h2 class="overlayTitle">PAUSED</h2>
-      <p class="startPrompt">PRESS P TO RESUME</p>
-    </div>
-  </section>
+  <div class="resources">
+    <div id="samples">SAMPLES 0/8</div>
+    <div id="speedText">0 km/h</div>
+    <div class="bar"><div id="energyFill"></div></div>
+    <div id="energyText" class="bar-label">ENERGY 100%</div>
+    <div class="bar"><div id="o2Fill"></div></div>
+    <div id="o2Text" class="bar-label">O2 100%</div>
+  </div>
 
-  <section id="overScreen" class="overlay hidden" aria-label="Mission complete">
-    <div class="overlayContent">
-      <h2 id="overTitle" class="overlayTitle">MISSION OVER</h2>
+  <button id="muteBtn" type="button">SOUND OFF</button>
+
+  <div class="log">
+    <div class="log-head">MISSION LOG</div>
+    <ul id="logList"></ul>
+  </div>
+
+  <div id="stormBanner" class="hidden"></div>
+  <div id="prompt" class="hidden"></div>
+  <div id="scanWrap" class="hidden">
+    <div id="scanLabel"></div>
+    <div class="scanbar"><div id="scanFill"></div></div>
+  </div>
+
+  <div class="hint">Drive WASD · Brake Space · Scan E · Map M · Pause P</div>
+
+  <div id="titleScreen" class="overlay">
+    <div class="card">
+      <h1>ARUNIKA</h1>
+      <p>Rover survey on Planet Nusa. Eight sites wait out on the dust — drive
+      to each one, scan its sample, and get it all done before the four-minute
+      mission clock runs out.</p>
+      <p class="keys">WASD / arrows — drive &nbsp;·&nbsp; Space — brake<br>
+      E — scan a site &nbsp;·&nbsp; M — survey map &nbsp;·&nbsp; P — pause &nbsp;·&nbsp; N — sound</p>
+      <p class="go">Press Enter to begin</p>
+    </div>
+  </div>
+
+  <div id="pauseScreen" class="overlay hidden">
+    <div class="card">
+      <h2>PAUSED</h2>
+      <p>The rover is holding position. The mission clock is stopped.</p>
+      <p class="go">Press P to keep driving</p>
+    </div>
+  </div>
+
+  <div id="overScreen" class="overlay hidden">
+    <div class="card">
+      <h1 id="overTitle"></h1>
       <p id="overText"></p>
-      <p class="startPrompt">Press Enter to survey again</p>
+      <p class="go">Press Enter for the title screen</p>
     </div>
-  </section>
+  </div>
 
-  <section id="mapOverlay" class="overlay hidden" aria-label="Survey map">
-    <div class="mapPanel">
-      <h2>SURVEY MAP · PLANET NUSA</h2>
-      <canvas id="mapCanvas" width="520" height="520" aria-label="Map of rover survey sites"></canvas>
-      <p class="mapFooter">M to close</p>
+  <div id="mapOverlay" class="overlay hidden">
+    <div class="card map-card">
+      <h2>PLANET NUSA — SURVEY MAP</h2>
+      <canvas id="mapCanvas" width="520" height="520"></canvas>
+      <p>Press M to close</p>
     </div>
-  </section>
-
-  <script src="./src/main.js" type="module"></script>
+  </div>
+</div>
+<script type="module" src="./src/main.js"></script>
 </body>
 </html>
