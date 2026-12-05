@@ -5,10 +5,9 @@ import { createRover } from './rover.js';
 import { buildProps } from './props.js';
 import { terrainColor } from './terrain.js';
 
-let elapsed = 0;
-
-function smoothstep(edge0, edge1, value) {
-  const t = Math.max(0, Math.min(1, (value - edge0) / (edge1 - edge0)));
+// Softens a value into 0..1 between two edges, eased at both ends.
+function fade(low, high, value) {
+  const t = Math.max(0, Math.min(1, (value - low) / (high - low)));
   return t * t * (3 - 2 * t);
 }
 
@@ -30,188 +29,161 @@ export function createRenderer(canvas, terrain, seed) {
   const rover = createRover();
   scene.add(rover.group);
 
-  const geometry = new THREE.PlaneGeometry(400, 400, 150, 150);
-  const positions = geometry.attributes.position;
-  const vertexColors = new Float32Array(positions.count * 3);
-  const colorScratch = new THREE.Color();
+  // The ground: a 400 by 400 plane cut into 150 by 150 segments, every
+  // vertex dropped onto the terrain height and tinted by the terrain colour
+  // function, so the surface reads as hills and valleys rather than a flat
+  // sheet.
+  const groundGeo = new THREE.PlaneGeometry(400, 400, 150, 150);
+  const verts = groundGeo.attributes.position;
+  const tints = new Float32Array(verts.count * 3);
+  const tmpColor = new THREE.Color();
 
-  // PlaneGeometry starts in XY. After rotateX(-PI / 2), local y maps to world -z
-  // and the displaced local z coordinate maps to world height (y).
-  for (let i = 0; i < positions.count; i += 1) {
-    const worldX = positions.getX(i);
-    const worldZ = -positions.getY(i);
-    positions.setZ(i, terrain.heightAt(worldX, worldZ));
+  // PlaneGeometry starts in XY. After rotateX(-PI / 2), local y maps to
+  // world -z and the displaced local z maps to world height (y).
+  for (let i = 0; i < verts.count; i += 1) {
+    const wx = verts.getX(i);
+    const wz = -verts.getY(i);
+    verts.setZ(i, terrain.heightAt(wx, wz));
 
-    const value = terrainColor(worldX, worldZ, seed);
-    if (Array.isArray(value)) {
-      colorScratch.setRGB(value[0], value[1], value[2]);
-    } else if (value && typeof value === 'object' && 'r' in value) {
-      colorScratch.setRGB(value.r, value.g, value.b);
+    const shade = terrainColor(wx, wz, seed);
+    if (Array.isArray(shade)) {
+      tmpColor.setRGB(shade[0], shade[1], shade[2]);
+    } else if (shade && typeof shade === 'object' && 'r' in shade) {
+      tmpColor.setRGB(shade.r, shade.g, shade.b);
     } else {
-      colorScratch.set(value);
+      tmpColor.set(shade);
     }
 
-    const offset = i * 3;
-    vertexColors[offset] = colorScratch.r;
-    vertexColors[offset + 1] = colorScratch.g;
-    vertexColors[offset + 2] = colorScratch.b;
+    const slot = i * 3;
+    tints[slot] = tmpColor.r;
+    tints[slot + 1] = tmpColor.g;
+    tints[slot + 2] = tmpColor.b;
   }
 
-  positions.needsUpdate = true;
-  geometry.setAttribute(
-    'color',
-    new THREE.Float32BufferAttribute(vertexColors, 3)
+  verts.needsUpdate = true;
+  groundGeo.setAttribute('color', new THREE.Float32BufferAttribute(tints, 3));
+  groundGeo.rotateX(-Math.PI / 2);
+  groundGeo.computeVertexNormals();
+
+  const ground = new THREE.Mesh(
+    groundGeo,
+    new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95, metalness: 0 }),
   );
-  geometry.rotateX(-Math.PI / 2);
-  geometry.computeVertexNormals();
+  ground.receiveShadow = true;
+  scene.add(ground);
 
-  const terrainMesh = new THREE.Mesh(
-    geometry,
-    new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      flatShading: true,
-      roughness: 0.95,
-      metalness: 0
-    })
-  );
-  terrainMesh.receiveShadow = true;
-  scene.add(terrainMesh);
+  // Rocks, crystals, beacons and the base pad, all placed by props.js.
+  const dressing = buildProps(scene, terrain);
 
-  const props = buildProps(scene, terrain);
+  // The sun casts the scene's shadows; the shadow frustum follows the
+  // rover, so the shadow map stays tight around the action.
+  const sun = sky.sunLight;
+  sun.castShadow = true;
+  sun.shadow.camera.left = -60;
+  sun.shadow.camera.right = 60;
+  sun.shadow.camera.top = 60;
+  sun.shadow.camera.bottom = -60;
+  sun.shadow.camera.near = 1;
+  sun.shadow.camera.far = 700;
+  sun.shadow.camera.updateProjectionMatrix();
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.bias = -0.0005;
 
-  const sunLight = sky.sunLight;
-  sunLight.castShadow = true;
-  sunLight.shadow.camera.left = -60;
-  sunLight.shadow.camera.right = 60;
-  sunLight.shadow.camera.top = 60;
-  sunLight.shadow.camera.bottom = -60;
-  sunLight.shadow.camera.near = 1;
-  sunLight.shadow.camera.far = 700;
-  sunLight.shadow.camera.updateProjectionMatrix();
-  sunLight.shadow.mapSize.set(2048, 2048);
-  sunLight.shadow.bias = -0.0005;
+  // Camera state, kept between frames so the chase view glides instead of
+  // snapping. The haze colours are the two ends of the fog's day blend.
+  const camEase = new THREE.Vector3(55, 26, 0);
+  const camGoal = new THREE.Vector3();
+  const camAim = new THREE.Vector3();
+  const orbitAim = new THREE.Vector3(0, 2, 0);
+  const hazeWarm = new THREE.Color(0xd8a06a);
+  const hazeCold = new THREE.Color(0x0a0f1e);
+  const hazeMix = new THREE.Color();
+  let elapsed = 0;
 
-  const smoothedCameraPosition = new THREE.Vector3(55, 26, 0);
-  const desiredCameraPosition = new THREE.Vector3();
-  const cameraLookTarget = new THREE.Vector3();
-  const orbitLookTarget = new THREE.Vector3(0, 2, 0);
-  const fogWarm = new THREE.Color(0xd8a06a);
-  const fogCool = new THREE.Color(0x0a0f1e);
-  const fogColor = new THREE.Color();
+  camera.position.copy(camEase);
+  camera.lookAt(orbitAim);
 
-  camera.position.copy(smoothedCameraPosition);
-  camera.lookAt(orbitLookTarget);
+  let prevW = -1;
+  let prevH = -1;
 
-  let lastWidth = -1;
-  let lastHeight = -1;
-
-  function resize() {
-    const width = canvas.clientWidth;
-    const height = canvas.clientHeight;
-
-    if (width !== lastWidth || height !== lastHeight) {
-      lastWidth = width;
-      lastHeight = height;
-      camera.aspect = width / Math.max(height, 1);
+  // Keep the drawing buffer matched to the canvas box; cheap to call every
+  // frame because it only resizes when the size actually changed.
+  function fit() {
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    if (w !== prevW || h !== prevH) {
+      prevW = w;
+      prevH = h;
+      camera.aspect = w / Math.max(h, 1);
       camera.updateProjectionMatrix();
-      renderer.setSize(width, height, false);
+      renderer.setSize(w, h, false);
     }
   }
 
-  function draw(state, screen, cam = { mode: 'chase' }, dt = 0) {
-    resize();
+  // One frame: advance the clock, refresh sky, dust and rover, pick the
+  // camera for the current screen, then render. `cam` picks the view:
+  // orbit for the title, chase while driving, top for the map, fixed for
+  // the composed screenshot stills.
+  function paint(state, screen, cam = { mode: 'chase' }, dt = 0) {
+    fit();
     elapsed += dt;
 
-    const stormStrength = state.storm.strength;
-    const headlightsOn = state.timeOfDay > 0.72 || stormStrength > 0.4;
+    const storm = state.storm.strength;
+    const lamps = state.timeOfDay > 0.72 || storm > 0.4;
 
     const { sunElevation } = sky.update(state.timeOfDay, elapsed);
-    effects.update(state.timeOfDay, stormStrength, elapsed);
+    effects.update(state.timeOfDay, storm, elapsed);
 
-    scene.fog.density =
-      0.0032 +
-      stormStrength * 0.012 +
-      (state.timeOfDay > 0.8 ? 0.001 : 0);
-    fogColor.copy(fogWarm).lerp(
-      fogCool,
-      smoothstep(0.72, 0.85, state.timeOfDay)
-    );
-    scene.fog.color.copy(fogColor);
+    scene.fog.density = 0.0032 + storm * 0.012 + (state.timeOfDay > 0.8 ? 0.001 : 0);
+    hazeMix.copy(hazeWarm).lerp(hazeCold, fade(0.72, 0.85, state.timeOfDay));
+    scene.fog.color.copy(hazeMix);
 
-    rover.update(state.rover, dt, headlightsOn);
-    props.update(state, elapsed);
+    rover.update(state.rover, dt, lamps);
+    dressing.update(state, elapsed);
 
     const roverPos = rover.group.position;
-    const heading =
-      state.rover.heading !== undefined
-        ? state.rover.heading
-        : rover.group.rotation.y;
-    const forwardX = Math.sin(heading);
-    const forwardZ = Math.cos(heading);
+    const heading = state.rover.heading !== undefined ? state.rover.heading : rover.group.rotation.y;
+    const fwdX = Math.sin(heading);
+    const fwdZ = Math.cos(heading);
     const mode = cam?.mode || 'chase';
 
-    switch (mode) {
-      case 'orbit': {
-        const angle = elapsed * 0.05;
-        camera.position.set(
-          Math.cos(angle) * 55,
-          26,
-          Math.sin(angle) * 55
-        );
-        camera.up.set(0, 1, 0);
-        camera.lookAt(orbitLookTarget);
-        break;
-      }
-
-      case 'top':
-        camera.position.set(roverPos.x, 90, roverPos.z + 0.1);
-        camera.up.set(0, 0, -1);
-        camera.lookAt(roverPos);
-        break;
-
-      case 'fixed':
-        camera.position.set(...cam.pos);
-        camera.up.set(0, 1, 0);
-        camera.lookAt(new THREE.Vector3(...cam.look));
-        break;
-
-      case 'chase':
-      default: {
-        desiredCameraPosition.set(
-          roverPos.x - forwardX * 9.5,
-          roverPos.y + 4.2,
-          roverPos.z - forwardZ * 9.5
-        );
-        smoothedCameraPosition.lerp(
-          desiredCameraPosition,
-          1 - Math.exp(-6 * Math.max(dt, 1 / 60))
-        );
-        camera.position.copy(smoothedCameraPosition);
-        camera.up.set(0, 1, 0);
-
-        cameraLookTarget.set(
-          roverPos.x + forwardX * 7,
-          roverPos.y + 1.2,
-          roverPos.z + forwardZ * 7
-        );
-        camera.lookAt(cameraLookTarget);
-        camera.position.y += Math.sin(elapsed * 61) * (state.bump || 0) * 0.15;
-        break;
-      }
+    if (mode === 'orbit') {
+      // Slow turntable around the base for the title screen.
+      const angle = elapsed * 0.05;
+      camera.position.set(Math.cos(angle) * 55, 26, Math.sin(angle) * 55);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(orbitAim);
+    } else if (mode === 'top') {
+      // Straight down over the rover for the survey map.
+      camera.position.set(roverPos.x, 90, roverPos.z + 0.1);
+      camera.up.set(0, 0, -1);
+      camera.lookAt(roverPos);
+    } else if (mode === 'fixed') {
+      // A staged camera, used only by the screenshot stills.
+      camera.position.set(...cam.pos);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(new THREE.Vector3(...cam.look));
+    } else {
+      // Chase: glide behind the rover and look a little ahead of it.
+      camGoal.set(roverPos.x - fwdX * 9.5, roverPos.y + 4.2, roverPos.z - fwdZ * 9.5);
+      camEase.lerp(camGoal, 1 - Math.exp(-6 * Math.max(dt, 1 / 60)));
+      camera.position.copy(camEase);
+      camera.up.set(0, 1, 0);
+      camAim.set(roverPos.x + fwdX * 7, roverPos.y + 1.2, roverPos.z + fwdZ * 7);
+      camera.lookAt(camAim);
+      camera.position.y += Math.sin(elapsed * 61) * (state.bump || 0) * 0.15;
     }
 
-    sky.setCameraPosition(
-      camera.position.x,
-      camera.position.y,
-      camera.position.z
-    );
+    // The sky dome and the stars ride with the camera; the planet does not.
+    sky.setCameraPosition(camera.position.x, camera.position.y, camera.position.z);
 
-    sunLight.position.add(roverPos);
-    sunLight.target.position.copy(roverPos);
-    sunLight.target.updateMatrixWorld();
+    // The sun's shadow frustum stays centred on the rover.
+    sun.position.add(roverPos);
+    sun.target.position.copy(roverPos);
+    sun.target.updateMatrixWorld();
 
     renderer.render(scene, camera);
   }
 
-  return { draw, resize, scene, camera };
+  return { draw: paint, resize: fit, scene, camera };
 }

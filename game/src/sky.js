@@ -1,137 +1,139 @@
 import * as THREE from '../vendor/three.module.min.js';
 
-function mulberry32(seed) {
-  let state = seed >>> 0;
+// A small seeded generator for the star field, kept local so the sky never
+// depends on the terrain's random module. Same sequence as the classic
+// mulberry32 generator, written out here in full.
+function seeded(seed) {
+  let cursor = seed >>> 0;
 
-  return function nextRandom() {
-    state += 0x6D2B79F5;
-    let value = state;
-    value = Math.imul(value ^ (value >>> 15), value | 1);
-    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
-    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  return function draw() {
+    cursor += 0x6D2B79F5;
+    let mix = cursor;
+    mix = Math.imul(mix ^ (mix >>> 15), mix | 1);
+    mix ^= mix + Math.imul(mix ^ (mix >>> 7), mix | 61);
+    return ((mix ^ (mix >>> 14)) >>> 0) / 4294967296;
   };
 }
 
-function clamp(value, min, max) {
-  return Math.max(min, Math.min(max, value));
+function clampNum(value, low, high) {
+  return Math.max(low, Math.min(high, value));
 }
 
-function smoothstep(edge0, edge1, value) {
-  const x = clamp((value - edge0) / (edge1 - edge0), 0, 1);
-  return x * x * (3 - 2 * x);
+// Smooth 0..1 ramp between two edges, eased at both ends.
+function ease(low, high, value) {
+  const t = clampNum((value - low) / (high - low), 0, 1);
+  return t * t * (3 - 2 * t);
 }
 
-const SKY_STOPS = [
-  { time: 0.0, top: new THREE.Color(0x2a1e4a), bottom: new THREE.Color(0xff7a3c) },
-  { time: 0.15, top: new THREE.Color(0x3a4a7a), bottom: new THREE.Color(0xffb36a) },
-  { time: 0.5, top: new THREE.Color(0x4a90d8), bottom: new THREE.Color(0xbcd8e8) },
-  { time: 0.75, top: new THREE.Color(0x3a3a6a), bottom: new THREE.Color(0xff6a3c) },
-  { time: 0.9, top: new THREE.Color(0x060a18), bottom: new THREE.Color(0x1a2340) },
-  { time: 1.0, top: new THREE.Color(0x04060f), bottom: new THREE.Color(0x0e1428) },
-];
+// Sky colours through the mission day, keyed by time of day (0 is dawn,
+// 1 is deep night). `high` is the zenith colour and `low` the horizon glow;
+// the two are turned into THREE colours once, at load time.
+const DAY_STOPS = [
+  { at: 0.0, high: 0x2a1e4a, low: 0xff7a3c },
+  { at: 0.15, high: 0x3a4a7a, low: 0xffb36a },
+  { at: 0.5, high: 0x4a90d8, low: 0xbcd8e8 },
+  { at: 0.75, high: 0x3a3a6a, low: 0xff6a3c },
+  { at: 0.9, high: 0x060a18, low: 0x1a2340 },
+  { at: 1.0, high: 0x04060f, low: 0x0e1428 },
+].map((stop) => ({
+  at: stop.at,
+  high: new THREE.Color(stop.high),
+  low: new THREE.Color(stop.low),
+}));
 
-function lerpSkyColors(time, topTarget, bottomTarget) {
-  if (time <= SKY_STOPS[0].time) {
-    topTarget.copy(SKY_STOPS[0].top);
-    bottomTarget.copy(SKY_STOPS[0].bottom);
+// Pick the sky colours for a moment in the day by blending the two stops
+// that bracket it. Writes into the two target colours the caller owns.
+function blendSky(moment, highTarget, lowTarget) {
+  const first = DAY_STOPS[0];
+  if (moment <= first.at) {
+    highTarget.copy(first.high);
+    lowTarget.copy(first.low);
     return;
   }
 
-  const lastStop = SKY_STOPS[SKY_STOPS.length - 1];
-  if (time >= lastStop.time) {
-    topTarget.copy(lastStop.top);
-    bottomTarget.copy(lastStop.bottom);
+  const last = DAY_STOPS[DAY_STOPS.length - 1];
+  if (moment >= last.at) {
+    highTarget.copy(last.high);
+    lowTarget.copy(last.low);
     return;
   }
 
-  for (let i = 0; i < SKY_STOPS.length - 1; i += 1) {
-    const start = SKY_STOPS[i];
-    const end = SKY_STOPS[i + 1];
-
-    if (time <= end.time) {
-      const amount = (time - start.time) / (end.time - start.time);
-      topTarget.copy(start.top).lerp(end.top, amount);
-      bottomTarget.copy(start.bottom).lerp(end.bottom, amount);
+  for (let i = 0; i < DAY_STOPS.length - 1; i += 1) {
+    const start = DAY_STOPS[i];
+    const end = DAY_STOPS[i + 1];
+    if (moment <= end.at) {
+      const share = (moment - start.at) / (end.at - start.at);
+      highTarget.copy(start.high).lerp(end.high, share);
+      lowTarget.copy(start.low).lerp(end.low, share);
       return;
     }
   }
 }
 
 export function createSky(scene) {
-  const skyTopColor = new THREE.Color();
-  const skyBottomColor = new THREE.Color();
-  const skySunColor = new THREE.Color();
+  const topTint = new THREE.Color();
+  const lowTint = new THREE.Color();
+  const sunTint = new THREE.Color();
 
-  const skyMaterial = new THREE.ShaderMaterial({
+  // The sky dome: a gradient shell with a sun glow and a warm haze hugging
+  // the horizon, all driven by uniforms the update step rewrites each frame.
+  const domeMaterial = new THREE.ShaderMaterial({
     uniforms: {
-      topColor: { value: skyTopColor },
-      bottomColor: { value: skyBottomColor },
-      sunDirection: { value: new THREE.Vector3(0, 1, 0) },
-      sunColor: { value: skySunColor },
-      sunIntensity: { value: 0 },
+      skyTop: { value: topTint },
+      skyLow: { value: lowTint },
+      sunVec: { value: new THREE.Vector3(0, 1, 0) },
+      sunGlow: { value: sunTint },
+      sunPower: { value: 0 },
     },
     vertexShader: `
-      varying vec3 vDirection;
-
+      varying vec3 vRay;
       void main() {
-        vDirection = normalize(position);
+        vRay = normalize(position);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
     fragmentShader: `
-      uniform vec3 topColor;
-      uniform vec3 bottomColor;
-      uniform vec3 sunDirection;
-      uniform vec3 sunColor;
-      uniform float sunIntensity;
-
-      varying vec3 vDirection;
-
+      uniform vec3 skyTop;
+      uniform vec3 skyLow;
+      uniform vec3 sunVec;
+      uniform vec3 sunGlow;
+      uniform float sunPower;
+      varying vec3 vRay;
       void main() {
-        vec3 dir = normalize(vDirection);
+        vec3 dir = normalize(vRay);
         float height = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
-        vec3 color = mix(bottomColor, topColor, height);
-
-        float sunGlow = pow(max(dot(dir, normalize(sunDirection)), 0.0), 350.0);
-        color += sunGlow * sunColor * sunIntensity;
-
-        float horizonHaze = pow(1.0 - abs(dir.y), 6.0);
-        color += horizonHaze * bottomColor * 0.6;
-
-        gl_FragColor = vec4(color, 1.0);
+        vec3 shade = mix(skyLow, skyTop, height);
+        float flare = pow(max(dot(dir, normalize(sunVec)), 0.0), 350.0);
+        shade += flare * sunGlow * sunPower;
+        float haze = pow(1.0 - abs(dir.y), 6.0);
+        shade += haze * skyLow * 0.6;
+        gl_FragColor = vec4(shade, 1.0);
       }
     `,
     side: THREE.BackSide,
     fog: false,
   });
 
-  const skyDome = new THREE.Mesh(
-    new THREE.SphereGeometry(900, 24, 16),
-    skyMaterial,
-  );
-  scene.add(skyDome);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(900, 24, 16), domeMaterial);
+  scene.add(dome);
 
+  // The ringed planet hangs south-west of the first survey site, low over
+  // the ridge, so the cover camera catches it above the dawn horizon. The
+  // night camera faces the other way and gets the aurora instead.
   const planetGroup = new THREE.Group();
-  // South-west of site 1, low in the sky (about 7 degrees up): the cover
-  // camera looks south-west from the rover, so the ringed planet sits in
-  // the cover frame above the ridge; the night camera looks north-west
-  // and has the aurora instead.
   planetGroup.position.set(-300, 80, 600);
 
   // Cool teal-gold so the ringed planet reads against the warm dawn sky.
-  const planetMaterial = new THREE.MeshBasicMaterial({
+  const planetSkin = new THREE.MeshBasicMaterial({
     color: 0x9fd8c8,
     transparent: true,
     opacity: 0.95,
     fog: false,
   });
-  const planet = new THREE.Mesh(
-    new THREE.SphereGeometry(85, 32, 24),
-    planetMaterial,
-  );
+  const planet = new THREE.Mesh(new THREE.SphereGeometry(85, 32, 24), planetSkin);
   planetGroup.add(planet);
 
-  const ringMaterial = new THREE.MeshBasicMaterial({
+  const ringSkin = new THREE.MeshBasicMaterial({
     // Warm gold: reads as a Saturn ring against the orange dawn sky and
     // the pale planet disc.
     color: 0xe8c878,
@@ -141,10 +143,7 @@ export function createSky(scene) {
     // The ring is seen from both sides as the rover moves around the map.
     side: THREE.DoubleSide,
   });
-  const ring = new THREE.Mesh(
-    new THREE.RingGeometry(110, 175, 64),
-    ringMaterial,
-  );
+  const ring = new THREE.Mesh(new THREE.RingGeometry(110, 175, 64), ringSkin);
   // Tilted mostly face-on to the south-west (the cover camera's direction),
   // so the ring reads as an ellipse around the planet instead of a line.
   ring.rotation.x = 0.35;
@@ -152,27 +151,23 @@ export function createSky(scene) {
   planetGroup.add(ring);
   scene.add(planetGroup);
 
-  const random = mulberry32(0x6d2b79f5);
-  const starPositions = new Float32Array(1400 * 3);
-
+  // Stars: fourteen hundred points on a shell, drawn from a fixed seed so
+  // the night sky never changes between runs.
+  const starDraw = seeded(0x6d2b79f5);
+  const starCoords = new Float32Array(1400 * 3);
   for (let i = 0; i < 1400; i += 1) {
-    const y = random();
-    const angle = random() * Math.PI * 2;
-    const horizontalRadius = Math.sqrt(1 - y * y);
-    const offset = i * 3;
-
-    starPositions[offset] = Math.cos(angle) * horizontalRadius * 880;
-    starPositions[offset + 1] = y * 880;
-    starPositions[offset + 2] = Math.sin(angle) * horizontalRadius * 880;
+    const up = starDraw();
+    const turn = starDraw() * Math.PI * 2;
+    const flat = Math.sqrt(1 - up * up);
+    const slot = i * 3;
+    starCoords[slot] = Math.cos(turn) * flat * 880;
+    starCoords[slot + 1] = up * 880;
+    starCoords[slot + 2] = Math.sin(turn) * flat * 880;
   }
 
-  const starsGeometry = new THREE.BufferGeometry();
-  starsGeometry.setAttribute(
-    'position',
-    new THREE.BufferAttribute(starPositions, 3),
-  );
-
-  const starsMaterial = new THREE.PointsMaterial({
+  const starShape = new THREE.BufferGeometry();
+  starShape.setAttribute('position', new THREE.BufferAttribute(starCoords, 3));
+  const starSkin = new THREE.PointsMaterial({
     color: 0xffffff,
     size: 1.6,
     sizeAttenuation: false,
@@ -181,76 +176,70 @@ export function createSky(scene) {
     depthWrite: false,
     fog: false,
   });
-  const stars = new THREE.Points(starsGeometry, starsMaterial);
+  const stars = new THREE.Points(starShape, starSkin);
   scene.add(stars);
 
-  const sunLight = new THREE.DirectionalLight(0xfff2d8, 0);
-  scene.add(sunLight);
+  // The two lights that shape the whole scene: a sun that climbs through
+  // the day and a soft hemisphere fill from sky and ground.
+  const sun = new THREE.DirectionalLight(0xfff2d8, 0);
+  scene.add(sun);
+  const ambient = new THREE.HemisphereLight(0xbcd8ff, 0x4a3428, 0.25);
+  scene.add(ambient);
 
-  const hemiLight = new THREE.HemisphereLight(0xbcd8ff, 0x4a3428, 0.25);
-  scene.add(hemiLight);
+  // Colour ramps for the sun and the hemisphere light as the sun climbs.
+  const sunLow = new THREE.Color(0xff9a3c);
+  const sunHigh = new THREE.Color(0xfff2d8);
+  const glowLow = new THREE.Color(0xff8a2a);
+  const glowHigh = new THREE.Color(0xfff6d8);
+  const skyLowTint = new THREE.Color(0xffd9a0);
+  const skyHighTint = new THREE.Color(0xbcd8ff);
+  const groundLowTint = new THREE.Color(0x7a4a30);
+  const groundHighTint = new THREE.Color(0x4a3428);
+  const sunDir = new THREE.Vector3();
 
-  const lowSunColor = new THREE.Color(0xff9a3c);
-  const highSunColor = new THREE.Color(0xfff2d8);
-  const skySunLowColor = new THREE.Color(0xff8a2a);
-  const skySunHighColor = new THREE.Color(0xfff6d8);
-  const hemiSkyLowColor = new THREE.Color(0xffd9a0);
-  const hemiSkyHighColor = new THREE.Color(0xbcd8ff);
-  const hemiGroundLowColor = new THREE.Color(0x7a4a30);
-  const hemiGroundHighColor = new THREE.Color(0x4a3428);
-  const sunDirection = new THREE.Vector3();
-
-  function setCameraPosition(x, y, z) {
-    skyDome.position.set(x, y, z);
+  // The dome and the stars travel with the camera so the shell never runs
+  // out; the planet stays fixed in the world.
+  function placeDome(x, y, z) {
+    dome.position.set(x, y, z);
     stars.position.set(x, y, z);
   }
 
-  function update(timeOfDay, elapsed) {
-    const time = clamp(timeOfDay, 0, 1);
-    const sunElevation = Math.max(
-      -0.15,
-      Math.sin(((time - 0.02) / 0.9) * Math.PI) * 0.9,
-    );
-    const azimuth = (1 - time) * Math.PI * 0.9 + 0.1;
+  // Advance the sky to a time of day. Returns the sun's elevation so the
+  // caller can use it (the renderer currently only needs the lights set).
+  function refresh(timeOfDay, elapsed) {
+    const moment = clampNum(timeOfDay, 0, 1);
+    const rise = Math.max(-0.15, Math.sin(((moment - 0.02) / 0.9) * Math.PI) * 0.9);
+    const bearing = (1 - moment) * Math.PI * 0.9 + 0.1;
 
     // Negative X is east and positive X is west, so this sweeps east to west.
-    sunDirection.set(Math.cos(azimuth), sunElevation, 0.25).normalize();
+    sunDir.set(Math.cos(bearing), rise, 0.25).normalize();
 
-    const elevationFactor = clamp(sunElevation, 0, 1);
-    sunLight.position.copy(sunDirection).multiplyScalar(300);
-    sunLight.intensity = clamp(sunElevation * 2.2, 0, 2.2);
-    sunLight.color.copy(lowSunColor).lerp(highSunColor, elevationFactor);
+    const daylight = clampNum(rise, 0, 1);
+    sun.position.copy(sunDir).multiplyScalar(300);
+    sun.intensity = clampNum(rise * 2.2, 0, 2.2);
+    sun.color.copy(sunLow).lerp(sunHigh, daylight);
 
-    hemiLight.intensity = 0.25 + 0.55 * elevationFactor;
-    hemiLight.color.copy(hemiSkyLowColor).lerp(hemiSkyHighColor, elevationFactor);
-    hemiLight.groundColor
-      .copy(hemiGroundLowColor)
-      .lerp(hemiGroundHighColor, elevationFactor);
+    ambient.intensity = 0.25 + 0.55 * daylight;
+    ambient.color.copy(skyLowTint).lerp(skyHighTint, daylight);
+    ambient.groundColor.copy(groundLowTint).lerp(groundHighTint, daylight);
 
-    lerpSkyColors(time, skyTopColor, skyBottomColor);
-    skyMaterial.uniforms.topColor.value.copy(skyTopColor);
-    skyMaterial.uniforms.bottomColor.value.copy(skyBottomColor);
-    skyMaterial.uniforms.sunDirection.value.copy(sunDirection);
-    skyMaterial.uniforms.sunColor.value
-      .copy(skySunLowColor)
-      .lerp(skySunHighColor, elevationFactor);
-    skyMaterial.uniforms.sunIntensity.value = clamp(sunElevation * 3, 0, 1.2);
+    blendSky(moment, topTint, lowTint);
+    domeMaterial.uniforms.skyTop.value.copy(topTint);
+    domeMaterial.uniforms.skyLow.value.copy(lowTint);
+    domeMaterial.uniforms.sunVec.value.copy(sunDir);
+    domeMaterial.uniforms.sunGlow.value.copy(glowLow).lerp(glowHigh, daylight);
+    domeMaterial.uniforms.sunPower.value = clampNum(rise * 3, 0, 1.2);
 
-    starsMaterial.opacity = smoothstep(0.72, 0.85, time);
+    starSkin.opacity = ease(0.72, 0.85, moment);
 
-    const planetNightFactor = smoothstep(0.7, 0.9, time);
-    const planetOpacity = 0.85 + (1.0 - 0.85) * planetNightFactor;
-    planetMaterial.opacity = planetOpacity;
-    ringMaterial.opacity = planetOpacity;
+    const nightShare = ease(0.7, 0.9, moment);
+    const discGlow = 0.85 + (1.0 - 0.85) * nightShare;
+    planetSkin.opacity = discGlow;
+    ringSkin.opacity = discGlow;
     ring.rotation.z = 0.3 + elapsed * 0.025;
 
-    return { sunElevation };
+    return { sunElevation: rise };
   }
 
-  return {
-    update,
-    setCameraPosition,
-    sunLight,
-    hemiLight,
-  };
+  return { update: refresh, setCameraPosition: placeDome, sunLight: sun, hemiLight: ambient };
 }
